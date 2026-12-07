@@ -1,0 +1,34 @@
+name: Feature request
+description: Propose a new capability or library improvement
+title: "[Feature]: "
+type: Feature
+labels:
+  - enhancement
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or opportunity
+      description: What pain point, gap, or opportunity does this address?
+      placeholder: The library cannot translate Anthropic Messages tool results to...
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: Describe the change you want.
+      placeholder: Add support for...
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Describe any workarounds or alternative approaches.
+  - type: textarea
+    id: impact
+    attributes:
+      label: Expected impact
+      description: Who benefits and how should success be measured? Note whether the public API changes or whether a request that translated before would now fail or translate differently.
+      placeholder: This would let callers move from Chat Completions to Responses without..., measured by...
