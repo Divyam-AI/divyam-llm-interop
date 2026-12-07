@@ -1,0 +1,32 @@
+name: Chore
+description: Work that needs no code change, such as a review, investigation, release or coordination
+title: "[Chore]: "
+type: Chore
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What needs to be done?
+      placeholder: Check the Gemini translation against the provider's current API docs and record what changed...
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Why is this needed now?
+      placeholder: The provider announced new finish reasons and we may be mapping them wrong...
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and affected areas
+      description: List the provider APIs, documents, releases or people involved.
+  - type: textarea
+    id: done
+    attributes:
+      label: Definition of done
+      description: State the concrete outcome that would close this issue.
+      placeholder: Findings recorded in this issue, follow-up bugs filed...

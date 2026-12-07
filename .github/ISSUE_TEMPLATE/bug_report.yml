@@ -1,0 +1,44 @@
+name: Bug report
+description: Report a defect or regression
+title: "[Bug]: "
+type: Bug
+labels:
+  - bug
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Describe the bug in one or two sentences.
+      placeholder: Translating a Chat Completions request to Responses drops max_tokens instead of renaming it to max_output_tokens...
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: List the smallest set of steps needed to reproduce the problem. Include a minimal request, response or stream event that triggers it.
+      placeholder: |
+        1. Build a request with ...
+        2. Translate it from ... to ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected instead
+      description: What should have happened at the point where it went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Logs, stack traces, or payloads
+      description: Paste relevant logs, stack traces, or the input and output payloads. Remove API keys and any private data first.
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include the library version, Python version, source and target API, and provider and model as relevant.
+      placeholder: divyam-llm-interop 0.5.2, Python 3.12, Chat Completions to Gemini, gemini-2.5-pro

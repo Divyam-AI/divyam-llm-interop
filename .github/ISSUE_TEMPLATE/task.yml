@@ -1,0 +1,32 @@
+name: Task
+description: Code work that is neither a bug nor a feature, such as a refactor, CI change or cleanup
+title: "[Task]: "
+type: Task
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What needs to be done?
+      placeholder: Split the streaming translators into one module per provider API...
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation
+      description: Why is this needed now?
+      placeholder: The translators share code that is hard to test because...
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and affected areas
+      description: List modules, provider APIs, tests, workflows, or docs likely to be touched.
+  - type: textarea
+    id: done
+    attributes:
+      label: Definition of done
+      description: State the concrete outcome that would close this issue.
+      placeholder: CI passes with..., docs updated..., obsolete code removed...
