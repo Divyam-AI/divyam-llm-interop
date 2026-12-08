@@ -38,6 +38,7 @@ from divyam_llm_interop.translate.chat.base.translator import Translator
 from divyam_llm_interop.translate.chat.gemini_native.gemini_translator import (
     GeminiTranslator,
 )
+from divyam_llm_interop.translate.chat.harness_neutral import harness_neutral_view
 from divyam_llm_interop.translate.chat.hosted_tools.split import (
     declared_hosted_kinds,
     responses_call_kind,
@@ -342,9 +343,19 @@ class ChatTranslator:
         )
 
     def selection_context(
-        self, request: ChatRequest, api_type: ModelApiType
+        self,
+        request: ChatRequest,
+        api_type: ModelApiType,
+        *,
+        harness_neutral: bool = False,
     ) -> dict[str, Any]:
-        """Project readable input using the source protocol, independently of serving."""
+        """Project readable input using the source protocol, independently of serving.
+
+        With ``harness_neutral``, recognised coding-agent packaging (Claude Code's and Codex's
+        prompts, reminders, tool-result envelopes and tool discovery) is removed, so a selector
+        reads the same view of a task whichever harness sent it; see
+        :mod:`divyam_llm_interop.translate.chat.harness_neutral`.
+        """
         source = Model(name=request.body.get("model", ""), api_type=api_type)
         # Hosted tools are read past whatever the setting: the projection is
         # never served, and selection precedes the route that decides whether
@@ -355,7 +366,8 @@ class ChatTranslator:
                 request.body, api_type, drop=True, refuse_forced=False
             ).body,
         )
-        return self._translators[api_type].selection_context(request, source)
+        view = self._translators[api_type].selection_context(request, source)
+        return harness_neutral_view(view) if harness_neutral else view
 
     async def encode_response_stream(
         self,
