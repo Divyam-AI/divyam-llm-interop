@@ -79,6 +79,13 @@ Anthropic's docs, but is sent it only once its endpoint declares the
 capability. Requests in Anthropic's own protocol keep whatever markers they
 carry.
 
+The top-level marker places a breakpoint after the last message, which serves
+a request repeating the whole of an earlier one, such as the next turn of a
+conversation. The system prompt is also sent as a text block carrying the same
+marker, so a request that keeps the tools and system prompt and asks something
+else reads them back, as OpenAI and Gemini would have. Both breakpoints carry
+the same lifetime, and a target that drops `cache_control` is sent neither.
+
 A cached prefix lives five minutes, refreshed each time it is read, so an
 active conversation keeps it. An endpoint's `automatic_prompt_cache_ttl`
 capability, `"5m"` or `"1h"`, is sent as the marker's `ttl`; it never turns

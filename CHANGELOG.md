@@ -106,6 +106,13 @@
   `cache_control: {"type": "ephemeral"}`, Anthropic's automatic prompt
   caching. Those clients never mark a breakpoint, so before this such requests
   were never cached.
+- The system prompt of such a request is sent as one text block carrying the
+  same marker, so a request that keeps the tools and system prompt and asks
+  something else reads them back from the cache, as its own protocol would
+  have. The top-level marker alone places a breakpoint after the last
+  message, which only a request repeating the whole of an earlier one
+  matches. A request with no system prompt, or one to a target that drops
+  `cache_control`, has its system prompt sent as before.
 - Unset or false, an endpoint gets no marker, whatever its provider: support
   depends on the platform, Bedrock's `bedrock-runtime` may refuse the field
   with a 400 for the same models the direct API takes it for, and a provider

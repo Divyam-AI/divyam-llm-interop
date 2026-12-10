@@ -228,6 +228,7 @@ def test_anthropic_request_keeps_its_own_caching_choice(translator, target_profi
     )
 
     assert "cache_control" not in result.body
+    assert result.body["system"] == "Be brief."
 
 
 def test_anthropic_request_marker_is_kept_as_sent(translator):
@@ -365,3 +366,86 @@ def test_gemini_to_chat_completions_carries_no_cache_hints(translator):
     )
 
     assert {"prompt_cache_retention", "prompt_cache_key"}.isdisjoint(body)
+
+
+def _marked_system(text: str, marker: dict) -> list:
+    return [{"type": "text", "text": text, "cache_control": marker}]
+
+
+@pytest.mark.parametrize("api_type", list(_SOURCES))
+@pytest.mark.parametrize(
+    ("ttl", "marker"),
+    [
+        (None, AUTOMATIC),
+        ("5m", {"type": "ephemeral", "ttl": "5m"}),
+        ("1h", {"type": "ephemeral", "ttl": "1h"}),
+    ],
+)
+def test_system_prompt_carries_a_breakpoint_like_the_top_level_one(
+    translator, api_type, ttl, marker
+):
+    """A request keeping the system prompt and asking something else reads the
+    system prompt back, as its own protocol would have."""
+    body = _translate(translator, _claude(ttl), api_type)
+
+    assert body["system"] == _marked_system("Be brief.", marker)
+    assert body["cache_control"] == marker
+
+
+def test_a_request_without_a_system_prompt_gets_the_top_level_marker_only(
+    translator,
+):
+    result = translator.translate_request(
+        ChatRequest(
+            body={
+                "model": "gpt-4.1-mini",
+                "messages": [{"role": "user", "content": "Hello"}],
+            }
+        ),
+        Model("gpt-4.1-mini", ModelApiType.COMPLETIONS),
+        _claude(),
+    )
+
+    assert "system" not in result.body
+    assert result.body["cache_control"] == AUTOMATIC
+
+
+@pytest.mark.parametrize(
+    "target",
+    [
+        Model("claude-sonnet-5-5", ANTHROPIC, provider="anthropic"),
+        _claude(supports_automatic_prompt_cache=False),
+        _claude(
+            api_capabilities={"anthropic_messages": {"drop_fields": ["cache_control"]}}
+        ),
+    ],
+)
+def test_system_prompt_is_unmarked_where_caching_is_not_sent(translator, target):
+    body = _translate(translator, target)
+
+    assert body["system"] == "Be brief."
+
+
+@pytest.mark.parametrize("api_type", _RETENTION_SOURCES)
+def test_client_retention_shortens_both_breakpoints(translator, api_type):
+    body = _translate_with(
+        translator, _claude("1h"), api_type, prompt_cache_retention="in_memory"
+    )
+
+    short = {"type": "ephemeral", "ttl": "5m"}
+    assert body["system"] == _marked_system("Be brief.", short)
+    assert body["cache_control"] == short
+
+
+def test_json_mode_instruction_sits_inside_the_marked_system_prompt(translator):
+    body = _translate_with(
+        translator,
+        _claude(),
+        ModelApiType.COMPLETIONS,
+        response_format={"type": "json_object"},
+    )
+
+    (block,) = body["system"]
+    assert block["text"].startswith("Be brief.")
+    assert block["text"] != "Be brief."
+    assert block["cache_control"] == AUTOMATIC
