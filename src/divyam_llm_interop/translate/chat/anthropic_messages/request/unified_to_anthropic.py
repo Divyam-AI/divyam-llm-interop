@@ -91,19 +91,41 @@ def _add_prompt_cache(
     """Turn on automatic prompt caching where the endpoint declares it.
 
     Requests reaching here come from protocols whose clients never mark a cache
-    breakpoint, because OpenAI and Gemini cache a repeated prefix on their own.
-    Claude caches only what a request marks, so without this every turn pays
-    full input price. The top-level marker has Anthropic place the breakpoint
-    on the last cacheable block. A prefix below the model's minimum is not
-    cached and costs nothing extra; a cached one costs more to write than plain
-    input, and much less to read back.
+    breakpoint, because OpenAI and Gemini cache a repeated prefix on their own,
+    at whatever point the next request departs from it. Claude caches only
+    what a request marks, so without this every turn pays full input price.
+    The top-level marker has Anthropic place a breakpoint on the last cacheable
+    block, which serves a request repeating the whole of an earlier one, such
+    as the next turn of a conversation. A second marker on the system prompt
+    serves one that keeps the tools and system prompt and asks something else,
+    which the source protocol would also have read from its cache. A prefix
+    below the model's minimum is not cached and costs nothing extra; a cached
+    one costs more to write than plain input, and much less to read back.
 
     Whether the field is taken depends on the platform, not the model, and a
     provider name cannot tell where a request really goes, so only an endpoint
-    declaring supports_automatic_prompt_cache is sent it.
+    declaring supports_automatic_prompt_cache is sent either marker, and none
+    whose target drops the field. Both carry the same lifetime, since Anthropic
+    refuses a shorter one before a longer.
     """
     if capabilities.supports_automatic_prompt_cache:
-        body["cache_control"] = _cache_marker(unified, capabilities)
+        marker = _cache_marker(unified, capabilities)
+        body["cache_control"] = marker
+        system = body.get("system")
+        if (
+            isinstance(system, str)
+            and system
+            and not _drops_cache_control(capabilities)
+        ):
+            body["system"] = [
+                {"type": "text", "text": system, "cache_control": dict(marker)}
+            ]
+
+
+def _drops_cache_control(capabilities: ModelCapabilities) -> bool:
+    """Whether the target leaves cache_control out of every request."""
+    rules = capabilities.api_capabilities[ModelApiType.ANTHROPIC_MESSAGES]
+    return "cache_control" in (rules.drop_fields or [])
 
 
 def _cache_marker(
