@@ -43,6 +43,7 @@ The input is not modified.
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 from typing import Any
@@ -54,6 +55,7 @@ _HARNESS_PROMPTS = (
     "You are a Claude agent, built on Anthropic's Claude Agent SDK",
     "You are Claude Code, Anthropic's official CLI for Claude",
     "You are Codex, an agent based on",
+    "You are a coding agent running in the Codex CLI",
     "<skills_instructions>",
     "<permissions instructions>",
     "<collaboration_mode>",
@@ -91,6 +93,16 @@ _NOTICES_ONLY = re.compile(
 _EXEC_PREAMBLE = re.compile(
     r"\AScript (completed|failed)\nWall time [0-9.]+ seconds\nOutput:\n\n?"
 )
+#: Codex's header on a tool called directly as a function (GPT-6.2 Sol): an MCP tool's result has its wall time,
+#: ``exec_command``'s also its chunk, exit code or session and token count, ``apply_patch``'s its exit code first; the exit code is kept as an
+#: ``exec_command`` envelope's is.
+_FUNCTION_PREAMBLE = re.compile(
+    r"\A(?:Chunk ID: \S+\n|Exit code: (?P<exit>-?\d+)\n)?Wall time: [0-9.]+ seconds\n"
+    r"(?:Process exited with code (?P<code>-?\d+)\n|Process running with session ID \S+\n)?"
+    r"(?:Original token count: \d+\n)?Output:\n"
+)
+#: How the Responses adapter describes a tool it renamed (namespaced or custom): ``Tool: <namespace>.<name>.``
+_ADAPTED_TOOL = re.compile(r"\ATool: (?P<qualified>[^\n]+?)\.(?:\n|\Z)")
 #: Discovery tools, by bare name.
 _DISCOVERY_TOOLS = ("ToolSearch",)
 _EXEC_TOOL = re.compile(r"(^|_)exec(_[0-9a-f]+)?$")
@@ -99,9 +111,34 @@ _COMPUTED_CALL = re.compile(r"\btools\s*\[")
 _LITERAL_TOOL = re.compile(r"[\"'/]\^?([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*)\$?[\"'/]")
 
 
+#: A Responses tool in a namespace, as the Responses adapter names it in the chat view:
+#: ``<namespace>_<name>_<12 hex digits of sha256(json.dumps((namespace, name)))>``.
+_NAMESPACED_ALIAS = re.compile(r"^(?P<qualified>[A-Za-z0-9_-]+)_(?P<digest>[0-9a-f]{12})$")
+
+
+def _namespaced_tool(name: str) -> str | None:
+    """The tool's own name when ``name`` is a namespaced tool's alias, else None.
+
+    The alias joins namespace and name with ``_``, and both may hold underscores
+    (``mcp__tau3_runtime_KB_search_9abb422259d5``), so the split is the one whose digest matches.
+    """
+    match = _NAMESPACED_ALIAS.match(name)
+    if match is None:
+        return None
+    qualified, digest = match["qualified"], match["digest"]
+    for index, char in enumerate(qualified):
+        if char != "_":
+            continue
+        namespace, tool = qualified[:index], qualified[index + 1 :]
+        if hashlib.sha256(json.dumps((namespace, tool)).encode()).hexdigest()[:12] == digest:
+            return tool
+    return None
+
+
 def bare_tool_name(name: str) -> str:
-    """``mcp__tau3-runtime__start_conversation`` -> ``start_conversation``."""
-    return name.rsplit("__", 1)[-1]
+    """``mcp__tau3-runtime__start_conversation`` -> ``start_conversation``; a namespaced Responses
+    tool's alias (``mcp__tau3_runtime_KB_search_9abb422259d5``, GPT-6.2 Sol's Codex) -> ``KB_search``."""
+    return _namespaced_tool(name) or name.rsplit("__", 1)[-1]
 
 
 def script_tools(script: str) -> list[str]:
@@ -245,6 +282,19 @@ def _strip_truncation(text: str) -> str:
 
 def _payload(text: str) -> str:
     """A tool result's payload: envelopes unwrapped, harness notices removed, any other text kept as it came."""
+    header = _FUNCTION_PREAMBLE.match(text)
+    if header is not None:
+        # A command can print another tool's header (``apply_patch`` run through ``exec_command``): strip each.
+        body, code = text, None
+        while header is not None:
+            body = body[header.end() :]
+            found = header["code"] or header["exit"]
+            if found is not None and int(found) != 0 and code is None:
+                code = found
+            header = _FUNCTION_PREAMBLE.match(body)
+        whole = _unwrap_json(body.strip())
+        body = _strip_truncation(whole if whole is not None else _unwrap_lines(body))
+        return f"Exit code {code}\n{body}" if code is not None else body
     stripped = _EXEC_PREAMBLE.sub("", text, count=1)
     failed = stripped != text and text.startswith("Script failed")
     body = stripped.strip() if stripped != text else text
@@ -256,11 +306,26 @@ def _payload(text: str) -> str:
     return ("Error: " + body) if failed and not body.startswith("Error") else body
 
 
-def _call_name(call: dict[str, Any]) -> tuple[str, bool]:
+def _adapted_names(tools: Any) -> dict[str, str]:
+    """Alias -> the tool's own name, for each tool the Responses adapter renamed (its description says which)."""
+    out: dict[str, str] = {}
+    for tool in tools if isinstance(tools, list) else []:
+        if not isinstance(tool, dict):
+            continue
+        function = tool.get("function") if isinstance(tool.get("function"), dict) else tool
+        match = _ADAPTED_TOOL.match(str(function.get("description") or ""))
+        if match is not None and isinstance(function.get("name"), str):
+            out[function["name"]] = match["qualified"].rsplit(".", 1)[-1]
+    return out
+
+
+def _call_name(call: dict[str, Any], adapted: dict[str, str] | None = None) -> tuple[str, bool]:
     """A tool call's bare name, and whether it only discovers tools."""
     raw = call.get("function")
     function: dict[str, Any] = raw if isinstance(raw, dict) else {}
     name = str(function.get("name", ""))
+    if adapted and name in adapted and not _EXEC_TOOL.search(name):
+        name = adapted[name]
     if _EXEC_TOOL.search(name):
         try:
             script = str(json.loads(function.get("arguments") or "{}").get("input", ""))
@@ -309,6 +374,7 @@ def harness_neutral_view(view: dict[str, Any]) -> dict[str, Any]:
         return out
     discovery: set[str] = set()
     names: dict[str, str] = {}
+    adapted = _adapted_names(out.get("tools"))
     recognised = False
     kept: list[dict[str, Any]] = []
     for message in messages:
@@ -326,7 +392,7 @@ def harness_neutral_view(view: dict[str, Any]) -> dict[str, Any]:
             continue
         for call in message.get("tool_calls") or []:
             if isinstance(call, dict) and isinstance(call.get("function"), dict):
-                name, discovers = _call_name(call)
+                name, discovers = _call_name(call, adapted)
                 call["function"]["name"] = name
                 names[str(call.get("id"))] = name
                 if discovers:
