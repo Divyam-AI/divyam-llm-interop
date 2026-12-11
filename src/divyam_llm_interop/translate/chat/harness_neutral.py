@@ -192,7 +192,8 @@ def _is_harness_prompt(text: str) -> bool:
 
 def _persisted_preview(text: str) -> str:
     """Claude Code's persisted output as its preview, the part of the output the model saw; other text as it came."""
-    persisted = _PERSISTED_OUTPUT.match(text)
+    # Bash's ``Shell cwd was reset to ...`` notice can follow the block.
+    persisted = _PERSISTED_OUTPUT.match(_SHELL_RESET.sub("", text))
     return persisted["preview"] if persisted is not None else text
 
 

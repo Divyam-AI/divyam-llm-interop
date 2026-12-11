@@ -596,12 +596,19 @@ def test_claude_code_persisted_output_becomes_its_preview():
                 "<persisted-output>\nOutput too large (29.3KB). Full output saved to: /logs/agent/tool-results/b1.txt"
                 "\n\nPreview (first 2KB):\n{\n  \"document\": {\n...\n</persisted-output>",
             ),
-            _call("c2", "Bash", {"command": "echo '<persisted-output>'"}),
-            _result("c2", "<persisted-output>"),
+            _call("c2", "Bash", {"command": "cd /tmp && cat big.json"}),
+            _result(
+                "c2",
+                "<persisted-output>\nOutput too large (31.0KB). Full output saved to: /logs/agent/tool-results/b2.txt"
+                "\n\nPreview (first 2KB):\n[1, 2,\n...\n</persisted-output>\nShell cwd was reset to /app",
+            ),
+            _call("c3", "Bash", {"command": "echo '<persisted-output>'"}),
+            _result("c3", "<persisted-output>"),
         ],
     }
     view = harness_neutral_view(deepcopy(request))
     assert [m["content"] for m in view["messages"] if m["role"] == "tool"] == [
         '{\n  "document": {',
+        "[1, 2,",
         "<persisted-output>",
     ]
