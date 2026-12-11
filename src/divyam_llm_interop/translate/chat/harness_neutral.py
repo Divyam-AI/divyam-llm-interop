@@ -17,10 +17,12 @@ customer application's own system prompt, is kept as it came:
 
 - **Harness context** is dropped: a system or developer message that is a known harness
   prompt (Claude Code's, Codex's base instructions, skills, permissions, collaboration and
-  multi-agent texts), ``<system-reminder>`` and ``<environment_context>`` spans inside any
-  message, and Claude Code's ``Tool loaded.`` notice. A message left empty is dropped.
+  multi-agent texts; Claude Code's may open with its ``x-anthropic-billing-header: ...;`` line),
+  ``<system-reminder>`` and ``<environment_context>`` spans inside any message, and Claude
+  Code's ``Tool loaded.`` notice. A message left empty is dropped.
 - **Tool results** are reduced to their payload: harness spans and Claude Code's Bash notice
-  ``Shell cwd was reset to ...`` are removed; Codex's ``Script completed`` / ``Script
+  ``Shell cwd was reset to ...`` are removed; Claude Code's ``<persisted-output>`` (an output too
+  large to return: a notice, the file it was saved to, and a preview) becomes its preview; Codex's ``Script completed`` / ``Script
   failed`` preamble is removed; an MCP result (``{"content": [...]}``, with ``isError``) or
   Claude Code's ``{"result": "..."}`` becomes its text; Codex's ``exec_command`` envelope
   (``{"chunk_id", "wall_time_seconds", "exit_code", "output", ...}``) becomes its output, after
@@ -70,6 +72,15 @@ _HARNESS_SPANS = (
 )
 #: Claude Code's Bash notice at the end of a result whose command left the project directory.
 _SHELL_RESET = re.compile(r"\n*Shell cwd was reset to [^\n]*\s*\Z")
+#: Claude Code's attribution line at the head of its system prompt (``x-anthropic-billing-header: cc_version=...;
+#: cc_entrypoint=sdk-cli;``), joined to the prompt that follows it.
+_BILLING_HEADER = re.compile(r"\A\s*x-anthropic-billing-header:(?:\s*[A-Za-z_]+=[^;\n]*;)*\s*")
+#: Claude Code's stand-in for an output too large to return: a notice, the file it saved the output to, and a preview.
+_PERSISTED_OUTPUT = re.compile(
+    r"\A\s*<persisted-output>\nOutput too large \([^)\n]*\)\. Full output saved to: [^\n]*\n\n"
+    r"Preview \(first [^)\n]*\):\n(?P<preview>.*?)(?:\n\.\.\.)?\n</persisted-output>\s*\Z",
+    re.DOTALL,
+)
 #: Codex's notice that it cut a long output (and, sometimes, the line count after it).
 _TRUNCATION = re.compile(
     r"(?m)^Warning: truncated output \(original token count: \d+\)\n(?:Total output lines: \d+\n)?\n?"
@@ -176,7 +187,13 @@ def _strip_spans(text: str) -> str:
 
 
 def _is_harness_prompt(text: str) -> bool:
-    return text.lstrip().startswith(_HARNESS_PROMPTS)
+    return _BILLING_HEADER.sub("", text, count=1).lstrip().startswith(_HARNESS_PROMPTS)
+
+
+def _persisted_preview(text: str) -> str:
+    """Claude Code's persisted output as its preview, the part of the output the model saw; other text as it came."""
+    persisted = _PERSISTED_OUTPUT.match(text)
+    return persisted["preview"] if persisted is not None else text
 
 
 def _envelope_payload(value: Any) -> str | None:
@@ -402,7 +419,7 @@ def harness_neutral_view(view: dict[str, Any]) -> dict[str, Any]:
             if call_id in discovery:
                 message["content"] = TOOLS_LISTED
             else:
-                payload = _SHELL_RESET.sub("", _payload(_strip_spans(text)))
+                payload = _SHELL_RESET.sub("", _payload(_persisted_preview(_strip_spans(text))))
                 message["content"] = (
                     _read_payload(payload)
                     if names.get(str(call_id)) == "Read"
