@@ -7,6 +7,7 @@ from copy import deepcopy
 from divyam_llm_interop.translate.chat.api_types import ModelApiType
 from divyam_llm_interop.translate.chat.harness_neutral import (
     TOOLS_LISTED,
+    bare_tool_name,
     harness_neutral_view,
     script_tools,
 )
@@ -455,3 +456,113 @@ def test_the_image_placeholder_loses_its_call_id_in_mixed_content():
         harness_neutral_view(view)["messages"][0]["content"][0]["text"]
         == "Image(s) returned by tool call:"
     )
+
+
+def test_codex_cli_base_instructions_are_harness_context():
+    """Codex 0.165 with GPT-6.2 Sol sends another base prompt; it is dropped like the GPT-6 one."""
+    request = {
+        "model": "gpt",
+        "messages": [
+            {
+                "role": "developer",
+                "content": "You are a coding agent running in the Codex CLI, a terminal-based coding assistant. ...",
+            },
+            {"role": "user", "content": TASK},
+        ],
+    }
+    view = harness_neutral_view(deepcopy(request))
+    assert [m["role"] for m in view["messages"]] == ["user"]
+
+
+def test_a_namespaced_responses_tool_alias_is_made_bare():
+    """GPT-6.2 Sol's Codex calls MCP tools as Responses functions in a namespace."""
+    from divyam_llm_interop.translate.chat.openai_responses.tool_adapter import (
+        _tool_alias,
+    )
+
+    alias = _tool_alias("KB_search", "mcp__tau3_runtime", False)
+    assert alias == "mcp__tau3_runtime_KB_search_" + alias[-12:]
+    assert bare_tool_name(alias) == "KB_search"
+    assert (
+        bare_tool_name("mcp__tau3-runtime__start_conversation") == "start_conversation"
+    )
+    assert bare_tool_name("exec_command") == "exec_command"
+
+
+def test_codex_function_tool_results_lose_their_header():
+    """GPT-6.2 Sol's Codex calls tools as functions; their results carry a plain-text header."""
+    request = {
+        "model": "gpt",
+        "messages": [
+            {
+                "role": "developer",
+                "content": "You are a coding agent running in the Codex CLI. ...",
+            },
+            {"role": "user", "content": TASK},
+            _call("c1", "exec_command", {"cmd": "false"}),
+            _result(
+                "c1",
+                "Chunk ID: 1b2\nWall time: 0.0100 seconds\nProcess exited with code 1\n"
+                "Original token count: 1\nOutput:\nboom",
+            ),
+            _call("c2", "exec_command", {"cmd": "ls"}),
+            _result(
+                "c2",
+                "Chunk ID: 9\nWall time: 0.1 seconds\nProcess exited with code 0\nOutput:\na.py",
+            ),
+            _call("c3", "mcp__tau3_runtime_start_conversation_c1df4df87584", {}),
+            _result("c3", "Wall time: 2.8 seconds\nOutput:\nHi, cancel EHGLP3."),
+            _call("c4", "apply_patch", {"input": "*** Begin Patch"}),
+            _result(
+                "c4",
+                "Exit code: 0\nWall time: 0.2 seconds\nOutput:\nSuccess. Updated the following files:\nM a.py",
+            ),
+            _call("c5", "exec_command", {"cmd": "apply_patch <<'EOF'"}),
+            _result(
+                "c5",
+                "Wall time: 0.0000 seconds\nOutput:\nExit code: 0\nWall time: 0 seconds\nOutput:\n"
+                "Success. Updated the following files:\nM b.py",
+            ),
+        ],
+    }
+    view = harness_neutral_view(deepcopy(request))
+    assert [m["content"] for m in view["messages"] if m["role"] == "tool"] == [
+        "Exit code 1\nboom",
+        "a.py",
+        "Hi, cancel EHGLP3.",
+        "Success. Updated the following files:\nM a.py",
+        "Success. Updated the following files:\nM b.py",
+    ]
+
+
+def test_an_adapted_tool_is_named_by_its_description():
+    """A namespaced tool whose alias was cut short is named after the tool its description names."""
+    alias = "mcp__tau3_runtime_get_credit_card_accounts_by_us_57dc090b0d4c"
+    request = {
+        "model": "gpt",
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": alias,
+                    "description": "Tool: mcp__tau3_runtime.get_credit_card_accounts_by_user.\nLists them.",
+                },
+            }
+        ],
+        "messages": [
+            {
+                "role": "developer",
+                "content": "You are a coding agent running in the Codex CLI. ...",
+            },
+            {"role": "user", "content": TASK},
+            _call("c1", alias, {}),
+            _result("c1", "Wall time: 0.1 seconds\nOutput:\n[]"),
+        ],
+    }
+    view = harness_neutral_view(deepcopy(request))
+    names = [
+        c["function"]["name"]
+        for m in view["messages"]
+        for c in m.get("tool_calls") or []
+    ]
+    assert names == ["get_credit_card_accounts_by_user"]
