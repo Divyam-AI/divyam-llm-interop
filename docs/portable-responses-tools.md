@@ -389,6 +389,12 @@ The projection is lossy and must never be sent to a provider. It does not resolv
 server-side history references; unsupported context and empty message history
 raise so the caller can apply its existing fallback policy.
 
+With `harness_neutral=True` the view also loses what a coding-agent harness wraps
+around the conversation (Claude Code's and Codex's prompts, reminders, tool-result
+envelopes, notices, tool discovery and toolsets; see
+`translate/chat/harness_neutral.py`), so a selector trained on one harness's calls
+reads another's the same way. Only text recognised by an exact marker is removed.
+
 Use `prepare_request` to capture explicit ingress identity and permitted protocol
 headers/query parameters without forwarding gateway credentials. The same
 protocol adapters own response framing through `encode_response_stream`.
