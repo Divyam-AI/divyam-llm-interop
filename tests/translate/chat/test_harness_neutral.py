@@ -5,9 +5,12 @@ import json
 from copy import deepcopy
 
 from divyam_llm_interop.translate.chat.harness_neutral import (
+    TOOLS_LISTED,
     harness_neutral_view,
     script_tools,
 )
+
+TASK = "<instructions>\nServe the customer per the <policy>.\n</instructions>"
 
 
 def _call(call_id, name, arguments):
@@ -28,6 +31,127 @@ def _result(call_id, text):
     return {"role": "tool", "tool_call_id": call_id, "content": text}
 
 
+def _claude_code_view():
+    return {
+        "model": "claude",
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are a Claude agent, built on Anthropic's Claude Agent SDK.\nTools...",
+            },
+            {
+                "role": "user",
+                "content": "<system-reminder>\nAttribution...\n</system-reminder>\n"
+                + TASK,
+            },
+            _call(
+                "t1",
+                "ToolSearch",
+                {"query": "select:mcp__tau3-runtime__start_conversation"},
+            ),
+            _result(
+                "t1",
+                "[The tool mcp__tau3-runtime__start_conversation is now available to call.]",
+            ),
+            {"role": "user", "content": "Tool loaded."},
+            _call("t2", "mcp__tau3-runtime__start_conversation", {}),
+            _result("t2", '{"result":"Hi, cancel EHGLP3."}'),
+            _call("t3", "Bash", {"command": "false"}),
+            _result("t3", "Exit code 1\nboom"),
+        ],
+    }
+
+
+def _codex_view():
+    preamble = "Script completed\nWall time 1.4 seconds\nOutput:\n\n"
+    return {
+        "model": "gpt",
+        "messages": [
+            {
+                "role": "developer",
+                "content": "You are Codex, an agent based on GPT-6. ...",
+            },
+            {"role": "developer", "content": "<skills_instructions>\n## Skills\n..."},
+            {
+                "role": "user",
+                "content": "<environment_context>\n  <cwd>/app</cwd>\n</environment_context>",
+            },
+            {"role": "user", "content": TASK},
+            _call(
+                "c1",
+                "functions_exec_0ad54c96b0c3",
+                {"input": "text(ALL_TOOLS.filter(x=>/tau3/.test(x.name)));"},
+            ),
+            _result(
+                "c1",
+                preamble
+                + '[{"name":"mcp__tau3_runtime__book_reservation","description":"..."}]',
+            ),
+            _call(
+                "c2",
+                "functions_exec_0ad54c96b0c3",
+                {
+                    "input": "text(await tools.mcp__tau3_runtime__start_conversation({}));"
+                },
+            ),
+            _result(
+                "c2",
+                preamble
+                + '{"content":[{"type":"text","text":"Hi, cancel EHGLP3."}],"structuredContent":{"result":"x"},"isError":false}',
+            ),
+            _call(
+                "c3",
+                "functions_exec_0ad54c96b0c3",
+                {"input": 'text(await tools.exec_command({cmd:"false"}));'},
+            ),
+            _result(
+                "c3",
+                preamble
+                + '{"chunk_id":"a1","wall_time_seconds":0.1,"exit_code":1,"original_token_count":1,"output":"boom"}',
+            ),
+        ],
+    }
+
+
+def _texts(view):
+    return [
+        (
+            m["role"],
+            m.get("content"),
+            [c["function"]["name"] for c in m.get("tool_calls") or []],
+        )
+        for m in view["messages"]
+    ]
+
+
+def test_both_harnesses_reduce_to_the_same_conversation():
+    claude, codex = (
+        harness_neutral_view(_claude_code_view()),
+        harness_neutral_view(_codex_view()),
+    )
+
+    assert claude["messages"][0] == {"role": "user", "content": TASK}
+    assert codex["messages"][0] == {"role": "user", "content": TASK}
+    assert [t for t in _texts(claude) if t[0] == "tool"] == [
+        ("tool", TOOLS_LISTED, []),
+        ("tool", "Hi, cancel EHGLP3.", []),
+        ("tool", "Exit code 1\nboom", []),
+    ]
+    assert [t for t in _texts(codex) if t[0] == "tool"] == [
+        t for t in _texts(claude) if t[0] == "tool"
+    ]
+    assert [n for _, _, n in _texts(claude) if n] == [
+        ["ToolSearch"],
+        ["start_conversation"],
+        ["Bash"],
+    ]
+    assert [n for _, _, n in _texts(codex) if n] == [
+        ["exec"],
+        ["start_conversation"],
+        ["exec_command"],
+    ]
+
+
 def test_unrecognised_text_is_kept_as_it_came():
     view = {
         "messages": [
@@ -44,6 +168,35 @@ def test_unrecognised_text_is_kept_as_it_came():
 
     assert harness_neutral_view(view) == original
     assert view == original
+
+
+def test_a_failed_script_is_an_error_and_a_mcp_error_is_marked():
+    view = {
+        "messages": [
+            _call(
+                "c1",
+                "functions_exec_1",
+                {"input": "await tools.tau3__start_conversation({})"},
+            ),
+            _result(
+                "c1",
+                "Script failed\nWall time 0.0 seconds\nOutput:\n\nTypeError: not a function",
+            ),
+            _call("c2", "functions_exec_1", {"input": "await tools.mcp__x__get({})"}),
+            _result(
+                "c2",
+                'Script completed\nWall time 0.0 seconds\nOutput:\n\n{"content":[{"type":"text","text":"no such id"}],"isError":true}',
+            ),
+        ]
+    }
+
+    tools = [
+        m["content"]
+        for m in harness_neutral_view(view)["messages"]
+        if m["role"] == "tool"
+    ]
+
+    assert tools == ["Error: TypeError: not a function", "Error: no such id"]
 
 
 def test_script_tools_reads_computed_calls_by_their_literal():
@@ -78,6 +231,59 @@ def test_harness_notices_inside_tool_results_are_removed():
     ]
 
     assert tools == ["a.txt", "hello\n"]
+
+
+def test_envelopes_inside_agent_composed_output_are_unwrapped():
+    env = '{"content":[{"type":"text","text":"PAID"}],"structuredContent":{"result":"PAID"},"isError":false}'
+    pre = "Script completed\nWall time 0.1 seconds\nOutput:\n\n"
+    view = {
+        "messages": [
+            _call(
+                "c1", "functions_exec_1", {"input": "text(await tools.mcp__x__a({}))"}
+            ),
+            _result("c1", pre + '{"id":"35V5SM","r":' + env + "}"),
+            _call(
+                "c2", "functions_exec_1", {"input": "text(await tools.mcp__x__a({}))"}
+            ),
+            _result("c2", pre + "[" + env + "," + env + "]"),
+            _call(
+                "c3", "functions_exec_1", {"input": "text(await tools.mcp__x__a({}))"}
+            ),
+            _result("c3", pre + "Gold Rewards: " + env + "\nchk_1\n" + env),
+            _call(
+                "c4", "functions_exec_1", {"input": "text(await tools.write_stdin({}))"}
+            ),
+            _result(
+                "c4",
+                pre
+                + '{"chunk_id":"a5","wall_time_seconds":1.0,"session_id":4,"original_token_count":0,"output":"still running"}',
+            ),
+            _call(
+                "c5",
+                "functions_exec_1",
+                {"input": "text(await tools.exec_command({}))"},
+            ),
+            _result(
+                "c5",
+                pre
+                + "Warning: truncated output (original token count: 9000)\nTotal output lines: 300\n\nline 1",
+            ),
+        ]
+    }
+
+    tools = [
+        m["content"]
+        for m in harness_neutral_view(view)["messages"]
+        if m["role"] == "tool"
+    ]
+
+    assert tools == [
+        '{"id": "35V5SM", "r": "PAID"}',
+        "PAID\nPAID",
+        "Gold Rewards: PAID\nchk_1\nPAID",
+        "still running",
+        "line 1",
+    ]
 
 
 def test_repeated_harness_notices_are_dropped():

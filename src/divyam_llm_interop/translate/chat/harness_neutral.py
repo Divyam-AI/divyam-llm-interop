@@ -21,7 +21,7 @@ customer application's own system prompt, is kept as it came:
   message, and Claude Code's ``Tool loaded.`` notice. A message left empty is dropped.
 - **Tool results** are reduced to their payload: harness spans and Claude Code's Bash notice
   ``Shell cwd was reset to ...`` are removed; Codex's ``Script completed`` / ``Script
-  failed`` preamble is removed; and
+  failed`` preamble is removed; an MCP result (``{"content": [...]}``, with ``isError``) or
   Claude Code's ``{"result": "..."}`` becomes its text; Codex's ``exec_command`` envelope
   (``{"chunk_id", "wall_time_seconds", "exit_code", "output", ...}``) becomes its output, after
   ``Exit code N`` when the command failed, as Claude Code's Bash reports it.
@@ -143,11 +143,24 @@ def _is_harness_prompt(text: str) -> bool:
 
 
 def _envelope_payload(value: Any) -> str | None:
-    """A harness envelope's payload: Claude Code's ``{"result"}`` or Codex's exec_command
-    envelope; None for any other value."""
+    """A harness envelope's payload: an MCP result, Claude Code's ``{"result"}`` or Codex's
+    exec_command envelope; None for any other value."""
     if not isinstance(value, dict):
         return None
     keys = set(value)
+    if isinstance(value.get("content"), list) and keys <= {
+        "content",
+        "structuredContent",
+        "isError",
+        "_meta",
+    }:
+        parts = [
+            str(p.get("text", ""))
+            for p in value["content"]
+            if isinstance(p, dict) and p.get("type") == "text"
+        ]
+        joined = "\n".join(parts)
+        return ("Error: " + joined) if value.get("isError") else joined
     if keys == {"result"} and isinstance(value["result"], str):
         return value["result"]
     if {"output", "wall_time_seconds"} <= keys and keys & {
