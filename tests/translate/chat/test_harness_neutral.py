@@ -566,3 +566,75 @@ def test_an_adapted_tool_is_named_by_its_description():
         for c in m.get("tool_calls") or []
     ]
     assert names == ["get_credit_card_accounts_by_user"]
+
+
+def test_a_claude_code_prompt_after_its_billing_header_is_harness_context():
+    """Claude Code run through the Agent SDK opens its system prompt with a billing-header line, which Switch's
+    projection joins to the prompt; the prompt and what Claude Code folds into it are still harness context."""
+    request = {
+        "model": "claude",
+        "messages": [
+            {
+                "role": "system",
+                "content": "x-anthropic-billing-header: cc_version=2.1.308.e98; cc_entrypoint=sdk-cli;"
+                "You are a Claude agent, built on Anthropic's Claude Agent SDK.\n...\n"
+                "<total_tokens>15000000 tokens left</total_tokens>\n# Environment\n - Primary working directory: /app",
+            },
+            {"role": "user", "content": TASK},
+        ],
+        "tools": [{"type": "function", "function": {"name": "Bash"}}],
+    }
+    view = harness_neutral_view(deepcopy(request))
+    assert [m["role"] for m in view["messages"]] == ["user"]
+    assert "tools" not in view
+
+
+def test_a_billing_header_alone_does_not_make_a_prompt_harness_context():
+    """Only a known harness prompt is dropped, with or without the header in front of it."""
+    request = {
+        "model": "claude",
+        "messages": [
+            {
+                "role": "system",
+                "content": "x-anthropic-billing-header: cc_version=1;You are a helpful assistant.",
+            },
+            {"role": "user", "content": TASK},
+        ],
+    }
+    view = harness_neutral_view(deepcopy(request))
+    assert [m["role"] for m in view["messages"]] == ["system", "user"]
+
+
+def test_claude_code_persisted_output_becomes_its_preview():
+    """An output too large to return is saved to a file; the model sees a notice and a preview, and the view the
+    preview alone."""
+    request = {
+        "model": "claude",
+        "messages": [
+            {
+                "role": "system",
+                "content": "You are Claude Code, Anthropic's official CLI for Claude.",
+            },
+            {"role": "user", "content": TASK},
+            _call("c1", "Bash", {"command": "cat big.json"}),
+            _result(
+                "c1",
+                "<persisted-output>\nOutput too large (29.3KB). Full output saved to: /logs/agent/tool-results/b1.txt"
+                '\n\nPreview (first 2KB):\n{\n  "document": {\n...\n</persisted-output>',
+            ),
+            _call("c2", "Bash", {"command": "cd /tmp && cat big.json"}),
+            _result(
+                "c2",
+                "<persisted-output>\nOutput too large (31.0KB). Full output saved to: /logs/agent/tool-results/b2.txt"
+                "\n\nPreview (first 2KB):\n[1, 2,\n...\n</persisted-output>\nShell cwd was reset to /app",
+            ),
+            _call("c3", "Bash", {"command": "echo '<persisted-output>'"}),
+            _result("c3", "<persisted-output>"),
+        ],
+    }
+    view = harness_neutral_view(deepcopy(request))
+    assert [m["content"] for m in view["messages"] if m["role"] == "tool"] == [
+        '{\n  "document": {',
+        "[1, 2,",
+        "<persisted-output>",
+    ]
