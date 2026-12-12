@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### A selector can read Claude Code's and Codex's calls alike
+
+- `ChatTranslator.selection_context(request, api_type, harness_neutral=True)`
+  returns the selection view without the packaging a coding-agent harness
+  wraps around a conversation, so the same task reads the same whichever
+  harness sent it. Without the flag the view is unchanged.
+- Removed, when recognised by an exact marker: Claude Code's system prompt,
+  `<system-reminder>` spans, "Tool loaded." and injected skill text; Codex's
+  developer messages and `<environment_context>`; tool-result envelopes (Codex's
+  `Script completed` preamble, MCP `{"content": [...]}` results, also nested in
+  what a script prints, Claude Code's `{"result": ...}`, Codex's `exec_command`
+  record); each harness's notices (`(Bash completed with no output)`,
+  `Shell cwd was reset to ...`, `Warning: truncated output ...`, `Read`'s
+  line-number gutter); tool-discovery output, which becomes `[tools listed]`;
+  and, when a harness prompt was recognised, its tool definitions and
+  `max_tokens`. Tool names become bare (`send_message_to_user`, the tools a
+  Codex `exec` script calls), and Codex's commentary message joins the tool
+  call that follows it, as Claude Code sends them.
+- Anything not recognised is kept as it came: a customer application's own
+  system prompt, tools or JSON output pass unchanged.
+
 ### System turns stay where Claude Code put them
 
 - New endpoint capability `anthropic_system_messages`. An Anthropic Messages

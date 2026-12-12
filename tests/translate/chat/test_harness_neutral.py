@@ -4,11 +4,17 @@
 import json
 from copy import deepcopy
 
+from divyam_llm_interop.translate.chat.api_types import ModelApiType
 from divyam_llm_interop.translate.chat.harness_neutral import (
     TOOLS_LISTED,
     harness_neutral_view,
     script_tools,
 )
+from divyam_llm_interop.translate.chat.translate import (
+    ChatTranslateConfig,
+    ChatTranslator,
+)
+from divyam_llm_interop.translate.chat.types import ChatRequest
 
 TASK = "<instructions>\nServe the customer per the <policy>.\n</instructions>"
 
@@ -209,6 +215,33 @@ def test_script_tools_reads_computed_calls_by_their_literal():
         "apply_patch",
         "exec_command",
     ]
+
+
+def test_selection_context_is_unchanged_unless_asked():
+    translator = ChatTranslator(
+        config=ChatTranslateConfig(allow_generic_translate=True)
+    )
+    body = {
+        "model": "claude",
+        "max_tokens": 16,
+        "system": "You are a Claude agent, built on Anthropic's Claude Agent SDK.",
+        "messages": [
+            {
+                "role": "user",
+                "content": "<system-reminder>r</system-reminder>\nFix the bug.",
+            }
+        ],
+    }
+
+    plain = translator.selection_context(
+        ChatRequest(body=body), ModelApiType.ANTHROPIC_MESSAGES
+    )
+    neutral = translator.selection_context(
+        ChatRequest(body=body), ModelApiType.ANTHROPIC_MESSAGES, harness_neutral=True
+    )
+
+    assert any("Claude Agent SDK" in str(m.get("content")) for m in plain["messages"])
+    assert [m["content"] for m in neutral["messages"]] == ["Fix the bug."]
 
 
 def test_harness_notices_inside_tool_results_are_removed():
