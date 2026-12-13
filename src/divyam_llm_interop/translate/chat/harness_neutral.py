@@ -121,7 +121,9 @@ _DISCOVERY_TOOLS = ("ToolSearch",)
 _EXEC_TOOL = re.compile(r"(^|_)exec(_[0-9a-f]+)?$")
 _SCRIPT_CALL = re.compile(r"\btools\.([A-Za-z0-9_]+)\s*\(")
 _COMPUTED_CALL = re.compile(r"\btools\s*\[")
-_LITERAL_TOOL = re.compile(r"[\"'/]\^?([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*)\$?[\"'/]")
+#: A tool name (with an underscore) that is a whole string or regex literal. Leading underscores are not part of
+#: the name: ``x.name.endsWith("__start_conversation")`` selects ``start_conversation``.
+_LITERAL_TOOL = re.compile(r"[\"'/]\^?_*([A-Za-z][A-Za-z0-9]*_[A-Za-z0-9_]*)\$?[\"'/]")
 
 
 #: A Responses tool in a namespace, as the Responses adapter names it in the chat view:

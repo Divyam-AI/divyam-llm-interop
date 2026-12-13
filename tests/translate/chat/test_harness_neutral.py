@@ -211,6 +211,9 @@ def test_script_tools_reads_computed_calls_by_their_literal():
         "const t=ALL_TOOLS.find(x=>/start_conversation$/.test(x.name)); await tools[t.name]({});"
     ) == ["start_conversation"]
     assert script_tools(
+        'const t=ALL_TOOLS.find(x=>x.name.endsWith("__start_conversation")); await tools[t.name]({});'
+    ) == ["start_conversation"]
+    assert script_tools(
         'await tools.apply_patch("x"); await tools.exec_command({cmd:"ls"}); await tools.apply_patch("y")'
     ) == [
         "apply_patch",
