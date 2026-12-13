@@ -22,6 +22,12 @@
   call that follows it, as Claude Code sends them.
 - Anything not recognised is kept as it came: a customer application's own
   system prompt, tools or JSON output pass unchanged.
+- A message between Codex's agents whose payload was encrypted is dropped, and
+  a Codex `exec` call that selects its tool by a suffix such as
+  `"__start_conversation"` is named after that tool.
+- The Responses selection view, with or without the flag, reads past Codex's
+  `configuration_update` item and an `agent_message`'s `encrypted_content`
+  part instead of refusing the request. Serving is unchanged.
 
 ### System turns stay where Claude Code put them
 
