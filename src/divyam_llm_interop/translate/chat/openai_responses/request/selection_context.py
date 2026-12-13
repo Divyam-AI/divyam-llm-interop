@@ -43,8 +43,32 @@ def responses_to_selection_context(body: dict[str, Any]) -> dict[str, Any]:
             else:
                 projected.append(item)
         readable["input"] = projected
+    _drop_encrypted_agent_parts(readable)
     normalized = ResponsesToolAdapter(readable).normalize(readable)
     context = convert_responses_to_completions_request(normalized)
     if not context.get("messages"):
         raise ValueError("Selection context requires a nonempty messages list")
     return context
+
+
+def _drop_encrypted_agent_parts(body: dict[str, Any]) -> None:
+    """Leave the encrypted part of each message between agents out of a private copy.
+
+    A message between Codex's agents can carry an ``encrypted_content`` part
+    beside its text. It is opaque, as a reasoning item's encrypted content is,
+    so the selector reads the rest of the message without it.
+    """
+    items = body.get("input")
+    for item in items if isinstance(items, list) else []:
+        if (
+            isinstance(item, dict)
+            and item.get("type") == "agent_message"
+            and isinstance(item.get("content"), list)
+        ):
+            item["content"] = [
+                part
+                for part in item["content"]
+                if not (
+                    isinstance(part, dict) and part.get("type") == "encrypted_content"
+                )
+            ]

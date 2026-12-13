@@ -71,6 +71,37 @@ def test_selector_reads_history_without_changing_opaque_serving_state():
     assert body == original
 
 
+def test_an_agent_message_is_read_without_its_encrypted_part():
+    body = {
+        "model": "baseline",
+        "input": [
+            {"role": "user", "content": "Fix the bug."},
+            {
+                "type": "agent_message",
+                "author": "/root/worker",
+                "recipient": "/root",
+                "content": [
+                    {"type": "input_text", "text": "Tests pass."},
+                    {
+                        "type": "encrypted_content",
+                        "encrypted_content": "private-opaque",
+                    },
+                ],
+            },
+        ],
+    }
+    original = deepcopy(body)
+
+    context = responses_to_selection_context(body)
+
+    assert context["messages"][-1] == {
+        "role": "user",
+        "content": "[Message from agent /root/worker to /root]\nTests pass.",
+    }
+    assert "private-opaque" not in str(context)
+    assert body == original
+
+
 @pytest.mark.parametrize(
     "body",
     [
