@@ -12,6 +12,10 @@ from divyam_llm_interop.translate.chat.openai_responses.tool_adapter import (
     ResponsesToolAdapter,
 )
 
+#: Codex's harness setting for the turn (``{"type": "configuration_update", "reasoning": {...}}``):
+#: no text, and the request's own settings already say the same.
+_SETTINGS_ITEMS = ("configuration_update",)
+
 
 def responses_to_selection_context(body: dict[str, Any]) -> dict[str, Any]:
     """Project readable Responses history into the selector's messages format.
@@ -19,13 +23,16 @@ def responses_to_selection_context(body: dict[str, Any]) -> dict[str, Any]:
     This lossy view is for ranking only, never for serving or compatibility
     checks. Opaque reasoning is omitted from a private copy; readable reasoning,
     tool history and instructions use the existing protocol normalization.
-    Stateful references and unsupported items still fail explicitly.
+    A harness's settings item carries no text and is left out. Stateful
+    references and unsupported items still fail explicitly.
     """
     readable = deepcopy(body)
     items = readable.get("input")
     if isinstance(items, list):
         projected = []
         for item in items:
+            if isinstance(item, dict) and item.get("type") in _SETTINGS_ITEMS:
+                continue
             if isinstance(item, dict) and item.get("type") == "reasoning":
                 item.pop("encrypted_content", None)
                 text = readable_reasoning_text(item)

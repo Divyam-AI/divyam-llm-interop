@@ -126,3 +126,20 @@ def test_anthropic_ranking_does_not_duplicate_the_serving_envelope():
     assert context["messages"] == original["messages"]
     context["messages"][0]["content"] = "changed"
     assert body == original
+
+
+def test_a_settings_item_is_left_out_of_the_selection_view():
+    body = {
+        "model": "baseline",
+        "input": [
+            {"role": "user", "content": "Fix the bug."},
+            {"type": "configuration_update", "reasoning": {"effort": "medium"}},
+            {"role": "user", "content": "Continue."},
+        ],
+    }
+    original = deepcopy(body)
+
+    context = responses_to_selection_context(body)
+
+    assert [m["content"] for m in context["messages"]] == ["Fix the bug.", "Continue."]
+    assert body == original
