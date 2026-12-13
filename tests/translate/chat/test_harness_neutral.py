@@ -641,3 +641,27 @@ def test_claude_code_persisted_output_becomes_its_preview():
         "[1, 2,",
         "<persisted-output>",
     ]
+
+
+def test_an_agent_message_with_nothing_readable_is_dropped():
+    def agent(text):
+        return {
+            "role": "user",
+            "content": f"[Message from agent /root to /root]\n{text}",
+        }
+
+    view = harness_neutral_view(
+        {
+            "messages": [
+                {"role": "user", "content": "Fix the bug."},
+                agent("Message Type: MESSAGE\\n"),
+                agent(""),
+                agent("Tests pass."),
+            ]
+        }
+    )
+
+    assert [m["content"] for m in view["messages"]] == [
+        "Fix the bug.",
+        "[Message from agent /root to /root]\nTests pass.",
+    ]

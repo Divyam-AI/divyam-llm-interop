@@ -33,6 +33,9 @@ customer application's own system prompt, is kept as it came:
   call is named after the tools its script calls (``tools.<name>(``), or ``exec``.
 - **Claude Code's tool decorations** go: ``Read``'s line-number gutter (``     12\t``), and a
   skill's text injected as a user message (``Base directory for this skill: ...``).
+- **A message between Codex's agents with nothing readable** goes: its header
+  (``[Message from agent <author> to <recipient>]``) and at most Codex's ``Message Type: ...`` line,
+  its payload having been encrypted.
 - **The call id** in interop's image placeholder (``Image(s) returned by tool call <id>:``) goes.
 - **Message shape** is made one: Codex sends an assistant's commentary and its tool call as two
   messages, Claude Code as one; consecutive assistant messages, text then tool calls, are merged.
@@ -101,6 +104,11 @@ _HARNESS_FIELDS = ("tools", "max_tokens")
 _HARNESS_NOTICES = ("Tool loaded.",)
 _NOTICES_ONLY = re.compile(
     r"\A(?:\s*(?:" + "|".join(re.escape(n) for n in _HARNESS_NOTICES) + r"))+\s*\Z"
+)
+#: A message between Codex's agents (as the Responses adapter reads one) left with only its header
+#: and type line: what remains when its payload was encrypted.
+_EMPTY_AGENT_MESSAGE = re.compile(
+    r"\A\[Message from agent [^\]\n]* to [^\]\n]*\]\s*(?:Message Type: [A-Z_]+(?:\\n|\s)*)?\Z"
 )
 #: Codex's exec output preamble.
 _EXEC_PREAMBLE = re.compile(
@@ -453,6 +461,8 @@ def harness_neutral_view(view: dict[str, Any]) -> dict[str, Any]:
             if role == "user" and cleaned.lstrip().startswith(_SKILL_INJECTION):
                 cleaned = ""
             if _NOTICES_ONLY.match(cleaned):
+                cleaned = ""
+            if role == "user" and _EMPTY_AGENT_MESSAGE.match(cleaned):
                 cleaned = ""
             if not cleaned.strip() and not message.get("tool_calls"):
                 continue
