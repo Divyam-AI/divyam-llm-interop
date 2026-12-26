@@ -146,6 +146,160 @@ def test_generated_tool_schemas_reach_claude_as_written(
     assert result.body["tools"][0]["input_schema"] == _GENERATED_SCHEMA
 
 
+@pytest.fixture
+def translate_tool_schema(translator, completions_model, anthropic_model):
+    def translate(parameters, **options):
+        function = {"name": "lookup", "parameters": parameters, **options}
+        body = {
+            "model": completions_model.name,
+            "messages": [{"role": "user", "content": "Look up a pair"}],
+            "tools": [{"type": "function", "function": function}],
+        }
+        original = copy.deepcopy(body)
+        result = translator.translate_request(
+            ChatRequest(body), completions_model, anthropic_model
+        )
+        assert body == original
+        return result.body["tools"][0]["input_schema"]
+
+    return translate
+
+
+def test_legacy_tuple_in_a_tool_reaches_claude_as_prefix_items(translate_tool_schema):
+    pair = [{"type": "string"}, {"type": "integer"}]
+    parameters = {
+        "type": "object",
+        "properties": {
+            "pair": {"type": "array", "items": pair, "additionalItems": False}
+        },
+        "additionalProperties": False,
+    }
+
+    assert translate_tool_schema(parameters) == {
+        "type": "object",
+        "properties": {"pair": {"type": "array", "prefixItems": pair, "items": False}},
+        "additionalProperties": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "legacy, modern",
+    [
+        ({"items": []}, {}),
+        ({"items": [], "additionalItems": False}, {"items": False}),
+        ({"items": [True]}, {"prefixItems": [True]}),
+        (
+            {"items": [False], "additionalItems": True},
+            {"prefixItems": [False], "items": True},
+        ),
+        (
+            {
+                "items": [{"items": [{}]}],
+                "additionalItems": {"items": [{"type": "string"}]},
+            },
+            {
+                "prefixItems": [{"prefixItems": [{}]}],
+                "items": {"prefixItems": [{"type": "string"}]},
+            },
+        ),
+    ],
+)
+def test_legacy_tuple_bounds_and_tails(translate_tool_schema, legacy, modern):
+    bounds = {"type": "array", "minItems": 0, "maxItems": 3}
+    parameters = {"type": "object", "properties": {"rows": {**bounds, **legacy}}}
+
+    assert translate_tool_schema(parameters)["properties"]["rows"] == {
+        **bounds,
+        **modern,
+    }
+
+
+def test_legacy_tuples_in_schemas_but_not_literal_values(translate_tool_schema):
+    pair = {"items": [{"$ref": "#/$defs/Cell"}], "additionalItems": False}
+    parameters = {
+        "type": "object",
+        "$defs": {"Cell": {"type": "string"}, "Row": {"oneOf": [pair]}},
+        "properties": {
+            "items": {"type": "array", "items": {"$ref": "#/$defs/Row"}},
+            "additionalItems": {"default": pair, "examples": [pair], "enum": [pair]},
+        },
+    }
+    result = translate_tool_schema(parameters)
+
+    assert result["properties"] == parameters["properties"]
+    assert result["$defs"]["Row"] == {
+        "oneOf": [{"prefixItems": [{"$ref": "#/$defs/Cell"}], "items": False}]
+    }
+
+
+def test_legacy_tuple_refs_follow_only_moved_schemas(translate_tool_schema):
+    row = "#/$defs/a~1b"
+    parameters = {
+        "type": "object",
+        "$defs": {"a/b": {"items": [{"items": [{}]}], "additionalItems": False}},
+        "default": {"items": [{"type": "string"}]},
+        "properties": {
+            "items": {"$ref": f"{row}/items/0/items/0"},
+            "tail": {"$ref": f"{row}/additionalItems"},
+            "alias": {"$ref": "#/properties/items"},
+            "other": {"$ref": "other.json#/items/0"},
+            "literal": {"$ref": "#/default/items/0"},
+            "local": {
+                "$id": "local.json",
+                "items": [{"$ref": "#/additionalItems"}],
+                "additionalItems": {"type": "string"},
+            },
+        },
+    }
+
+    assert translate_tool_schema(parameters)["properties"] == {
+        **parameters["properties"],
+        "items": {"$ref": f"{row}/prefixItems/0/prefixItems/0"},
+        "tail": {"$ref": f"{row}/items"},
+        "local": {
+            "$id": "local.json",
+            "prefixItems": [{"$ref": "#/items"}],
+            "items": {"type": "string"},
+        },
+    }
+
+
+def test_strict_legacy_tuple_positions_and_tail_are_fitted(translate_tool_schema):
+    row = {
+        "items": [{"type": "object"}],
+        "additionalItems": {"type": "integer", "minimum": 0},
+    }
+    parameters = {"type": "object", "properties": {"row": row}}
+
+    result = translate_tool_schema(parameters, strict=True)
+
+    assert result["properties"]["row"] == {
+        "prefixItems": [{"type": "object", "additionalProperties": False}],
+        "items": {"type": "integer", "description": "{minimum: 0}"},
+    }
+
+
+@pytest.mark.parametrize("location", ["items[0]", "additionalItems"])
+def test_strict_legacy_tuple_map_errors_name_the_source_field(
+    translate_tool_schema, location
+):
+    mapping = {"type": "object", "additionalProperties": {"type": "string"}}
+    row = (
+        {"items": [mapping]}
+        if location == "items[0]"
+        else {"items": [{}], "additionalItems": mapping}
+    )
+    parameters = {"type": "object", "properties": {"row": row}}
+
+    with pytest.raises(TargetCapabilityError) as raised:
+        translate_tool_schema(parameters, strict=True)
+
+    assert (
+        raised.value.path
+        == f"$.tools[0].function.parameters.properties.row.{location}.additionalProperties"
+    )
+
+
 @pytest.mark.parametrize(
     "parameters, message",
     [

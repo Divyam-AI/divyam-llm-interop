@@ -1,7 +1,7 @@
 # Copyright 2026 Divyam.ai
 # SPDX-License-Identifier: Apache-2.0
 
-"""A Chat Completions response_format, as Claude's structured output.
+"""Tool input schemas and a Chat Completions response_format for Claude.
 
 Claude takes a JSON Schema in output_config.format, with rules of its own:
 every object sets additionalProperties to false, and numeric, string-length
@@ -12,6 +12,7 @@ that request becomes an instruction to answer with JSON alone.
 """
 
 from typing import Any, cast
+from urllib.parse import quote, unquote
 
 from divyam_llm_interop.translate.chat.base.translation_utils import (
     JSON_ONLY_INSTRUCTION,
@@ -44,6 +45,96 @@ def output_format(response_format: UnifiedResponseFormat) -> dict[str, Any] | No
     }
 
 
+_SCHEMA_MAPS = {
+    "properties",
+    "patternProperties",
+    "definitions",
+    "$defs",
+    "dependencies",
+    "dependentSchemas",
+}
+_SCHEMA_ARRAYS = ("anyOf", "allOf", "oneOf", "prefixItems")
+_SINGLE_SCHEMAS = {
+    "items",
+    "contains",
+    "additionalProperties",
+    "propertyNames",
+    "contentSchema",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+    "not",
+    "if",
+    "then",
+    "else",
+}
+
+
+def tool_schema(schema: dict[str, Any]) -> dict[str, Any]:
+    """Convert legacy tuples in a tool's input_schema to draft 2020-12."""
+    moved: dict[str, str] = {}
+    refs: list[tuple[dict[str, Any], str, str]] = []
+
+    def visit(node: Any, path: str, target: str, base: str) -> Any:
+        if path != target:
+            moved[path] = target
+        if not isinstance(node, dict):
+            return node
+        source = cast(dict[str, Any], node)
+        if isinstance(source.get("$id"), str):
+            base = path
+        result: dict[str, Any] = {}
+        legacy = isinstance(source.get("items"), list)
+        for key, value in source.items():
+            name = key
+            if legacy and key == "items":
+                # An empty prefix is invalid. Only the tail applies in that case.
+                if not value:
+                    continue
+                name = "prefixItems"
+            elif legacy and key == "additionalItems":
+                name = "items"
+
+            # Walk only schema positions. Literal defaults, enums and examples
+            # can contain the same keys and must reach Claude unchanged.
+            old = f"{path}/{key}"
+            new = f"{target}/{name}"
+            if key in _SCHEMA_MAPS and isinstance(value, dict):
+                children = {}
+                for prop, sub in value.items():
+                    token = prop.replace("~", "~0").replace("/", "~1")
+                    children[prop] = visit(
+                        sub, f"{old}/{token}", f"{new}/{token}", base
+                    )
+                result[name] = children
+            elif name in _SCHEMA_ARRAYS and isinstance(value, list):
+                result[name] = [
+                    visit(sub, f"{old}/{i}", f"{new}/{i}", base)
+                    for i, sub in enumerate(value)
+                ]
+            elif name in _SINGLE_SCHEMAS:
+                result[name] = visit(value, old, new, base)
+            else:
+                result[name] = value
+                if (
+                    key in ("$ref", "$dynamicRef")
+                    and isinstance(value, str)
+                    and value.startswith("#")
+                ):
+                    refs.append((result, key, base))
+        return result
+
+    converted = visit(schema, "", "", "")
+    # Forward references are possible. Update only pointers to schemas we
+    # actually moved, relative to the containing schema resource's $id.
+    for node, key, base in refs:
+        pointer = unquote(node[key][1:])
+        if pointer.startswith("/") and base + pointer in moved:
+            destination = moved[base + pointer].removeprefix(moved.get(base, base))
+            if destination != pointer:
+                node[key] = "#" + quote(destination, safe="/$")
+    return converted
+
+
 def claude_schema(schema: Any) -> Any:
     """A JSON Schema fitted to Claude's structured output rules, which strict
     tools' input schemas follow too."""
@@ -68,7 +159,7 @@ def claude_schema(schema: Any) -> Any:
                 if isinstance(value, list)
                 else claude_schema(value)
             )
-        elif key in ("anyOf", "allOf", "oneOf") and isinstance(value, list):
+        elif key in _SCHEMA_ARRAYS and isinstance(value, list):
             result[key] = [claude_schema(sub) for sub in cast(list[Any], value)]
         elif key != "additionalProperties":
             result[key] = value
@@ -109,7 +200,11 @@ def open_object(schema: Any, path: str) -> str | None:
         )
         if found:
             return found
-    for key in ("anyOf", "allOf", "oneOf"):
+    if isinstance(items, list):
+        found = open_object(source.get("additionalItems"), f"{path}.additionalItems")
+        if found:
+            return found
+    for key in _SCHEMA_ARRAYS:
         options = source.get(key)
         if isinstance(options, list):
             for index, sub in enumerate(cast(list[Any], options)):

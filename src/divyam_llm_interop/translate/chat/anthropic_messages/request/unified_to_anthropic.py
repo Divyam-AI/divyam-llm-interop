@@ -512,14 +512,12 @@ def _add_tools(
                     f"$.tools[{index}].function.name",
                 )
             tool_names.add(tool.function.name)
-            # Anthropic's input_schema is JSON Schema, which Anthropic checks
-            # itself: $defs and $ref, titles, anyOf with null and the other
-            # keywords generated schemas carry reach it as written. Only the
-            # object root it requires is checked here. A strict tool's schema
-            # follows structured output's rules, and is fitted to them; one
-            # holding a map, which those rules would close, is refused.
+            # Anthropic checks input_schema against draft 2020-12. Keep
+            # generated schemas intact except for the older tuple syntax.
+            # Strict tools also follow Claude's structured output rules.
             _require_object_schema(schema, f"$.tools[{index}].function.parameters")
             if strict is True:
+                # Report errors against the caller's original keyword paths.
                 open_at = structured_output.open_object(
                     schema, f"$.tools[{index}].function.parameters"
                 )
@@ -529,6 +527,8 @@ def _add_tools(
                         "strict mode cannot take a map",
                         open_at,
                     )
+            schema = structured_output.tool_schema(schema)
+            if strict is True:
                 schema = structured_output.claude_schema(schema)
             encoded_tool: dict[str, Any] = {
                 "name": tool.function.name,
