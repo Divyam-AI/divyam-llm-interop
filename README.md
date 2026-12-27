@@ -57,6 +57,12 @@ target can express and drop what is only a hint:
   `additionalProperties: false` on every object); otherwise the tool is sent
   non-strict.
 
+When translating function tools to Claude, the library converts array-valued
+`items` to JSON Schema 2020-12 `prefixItems`. The old `additionalItems` rule
+becomes `items`. For example, `additionalItems: false` forbids extra entries
+without making every position mandatory. Local JSON Pointers to the translated
+positions and tail follow those changes.
+
 A request from another protocol to Claude maps `reasoning_effort` or
 `reasoning.effort` to adaptive thinking with `output_config.effort` (`minimal`
 becomes `low`), or to a thinking budget of 4096, 16384 or 32000 tokens for models
